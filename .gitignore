@@ -1,7 +1,7 @@
 # Snakemake: metadane, cache i środowiska conda tworzone przez --sdm conda (~2 GB)
 .snakemake/
 
-# Wyniki i logi potoku: można je w całości odtworzyć poleceniem snakemake
+# Stare katalogi wyników Snakemake (sprzed przeniesienia do results/)
 output/
 log/
 
@@ -14,3 +14,14 @@ __pycache__/
 .vscode/
 .idea/
 *.swp
+
+# Nextflow: katalog roboczy, metadane i logi
+work/
+.nextflow/
+.nextflow.log*
+
+# Wyniki obu potoków (results/snakemake, results/nextflow)
+results/
+
+# Obrazy apptainera (duże, nie trzymamy w repo)
+images/*.sif

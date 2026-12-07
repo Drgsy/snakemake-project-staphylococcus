@@ -53,7 +53,7 @@ def unique() -> None:
     mlst_df = mlst_df.filter( pl.col('ST') != -1 )
     
     # Keep only one entry for each unique merged sequence.
-    mlst_df = mlst_df.unique('mergedseq')
+    mlst_df = mlst_df.unique('mergedseq', maintain_order=True)
     
     print(mlst_df)
     

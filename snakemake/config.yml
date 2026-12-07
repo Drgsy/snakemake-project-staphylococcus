@@ -1,0 +1,14 @@
+# Ustawienia potoku Snakemake.
+# Każdą wartość można nadpisać przy uruchomieniu, np.:
+#   snakemake -s snakemake/Snakefile --sdm conda -c 8 --config genomesdir=genomes_all qcovs=95
+
+genomesdir: genomes_test          # genomes_test (10 genomów) albo genomes_all (100)
+queriesdir: input/queries         # 7 sekwencji zapytań, po jednej na gen MLST ({seqid}.fna)
+allelesdb:  input/alleles.fna     # baza alleli PubMLST
+mlstdb:     input/bigsdb.tsv      # baza profili MLST (ST + 7 alleli)
+
+evalue: 0.01                      # próg e-value dla blastn
+qcovs:  100                       # minimalne pokrycie zapytania (%) w filtrze
+
+apptainer: false                  # true = blastn z obrazu apptainera zamiast env conda
+blast_sif: images/powb-blast.sif  # obraz z BLAST+ (nie jest w repo, trzeba go tu umieścić)

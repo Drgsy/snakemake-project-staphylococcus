@@ -1,0 +1,7 @@
+name: powb-nextflow
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - nextflow>=25.10
+  - openjdk=21.*

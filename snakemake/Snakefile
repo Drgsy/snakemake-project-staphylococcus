@@ -1,6 +1,6 @@
 # Plik konfiguracyjny - nazwy, foldery etc. 
 # W web dev odpowiednik .env, a tutaj envy to odpowiednik package.json w node.js
-configfile: 'config.yml'
+configfile: 'snakemake/config.yml'
 
 # Input: genomes_all: 
 ## Jeden plik to cały genom jednego izolatu bakterii, zapisany jako spakowana FASTA
@@ -15,32 +15,40 @@ configfile: 'config.yml'
 # Dla każdej kombinacji wariantów wszystkich 7 genów jest przypisany numer szczepu ST
 
 # Wildcards dla nazw plików (w tym przypadku id sekwencji do query i id genomu do subject)
-seqids, = glob_wildcards('input/queries/{seqid}.fna')
+seqids, = glob_wildcards(config['queriesdir'] + '/{seqid}.fna')
 asmids, = glob_wildcards(config['genomesdir'] + '/{asmid}.fna.gz')
+asmids = sorted(asmids)  # stała kolejność genomów w tabeli wynikowej (tak samo jak w Nextflow)
+
+# BLAST może pochodzić z conda (domyślnie) albo z obrazu apptainera (--config apptainer=true).
+# W trybie apptainera reguła blastn nie ma env conda, tylko kontener, a reszta reguł zostaje na conda.
+# Uruchomienie wtedy wymaga obu trybów: snakemake -s snakemake/Snakefile --sdm conda apptainer --config apptainer=true
+use_apptainer = bool(config.get('apptainer', False))
 
 # rule all jest po to by dac znac jakich plików na koncu chcemy, a snakemake sam sobie wyliczy co trzeba zrobić zeby je uzyskać
 rule all:
     input:
-        'output/merge_mlst/merged_mlst.tsv',
-        'output/unique/unique_mlst.fna',
-        'output/tree/tree.nwk',
-        'output/tree/tree.png'
+        'results/snakemake/merge_mlst/merged_mlst.tsv',
+        'results/snakemake/unique/unique_mlst.fna',
+        'results/snakemake/tree/tree.nwk',
+        'results/snakemake/tree/tree.png'
 
 # Odplanie blasta na kazde querry na kazdy genom (subject) i zapisanie wyników w formacie tsv
 # Mamy 100 genomów i 7 sekwencji do wyszukania, więc w sumie 700 (7x100) wyników blasta
 rule blastn:
     conda:
-        'envs/powb-blast.yml'
+        None if use_apptainer else '../envs/powb-blast.yml'
+    container:
+        config['blast_sif'] if use_apptainer else None
     params:
-        evalue = 0.01,
+        evalue = config['evalue'],
         cols   = 'qseqid qlen sseqid length qcovs pident evalue sseq'
     input:
-        query = 'input/queries/{seqid}.fna',
+        query = config['queriesdir'] + '/{seqid}.fna',
         subj  = config['genomesdir'] + '/{asmid}.fna.gz'
     output:
-        'output/blastn/blastn_{asmid}_{seqid}.tsv'
+        'results/snakemake/blastn/blastn_{asmid}_{seqid}.tsv'
     log:
-        'log/blastn/blastn_{asmid}_{seqid}.log'
+        'results/snakemake/log/blastn/blastn_{asmid}_{seqid}.log'
     shell:
         '''gunzip -c {input.subj} 2> {log} |      \
            blastn -evalue         {params.evalue} \
@@ -57,40 +65,38 @@ rule blastn:
 # Dla każdego wyniku odpalamy skrypt filter który otrzymaliśmy w zadaniu i filtruje nie interesujące nas wyniki
 rule filter:
     conda:
-        'envs/powb-python.yml'
+        '../envs/powb-python.yml'
     params:
-        qcovs = 100,
+        qcovs = config['qcovs'],
         cols  = rules.blastn.params.cols
     input:
         rules.blastn.output
     output:
-        'output/filter/filtered_{asmid}_{seqid}.tsv'
+        'results/snakemake/filter/filtered_{asmid}_{seqid}.tsv'
     log:
-        'log/filter/filter_{asmid}_{seqid}.log'
+        'results/snakemake/log/filter/filter_{asmid}_{seqid}.log'
     shell:
-        '''scripts/filter.py --eqlen                    \
-                             --asmid  {wildcards.asmid} \
-                             --qcovs  {params.qcovs}    \
-                             --cols  "{params.cols}"    \
-                             --input  {input}           \
-                             --output {output}          \
-                               > {log} 2>&1
+        '''bin/filter.py --eqlen                    \
+                         --asmid  {wildcards.asmid} \
+                         --qcovs  {params.qcovs}    \
+                         --cols  "{params.cols}"    \
+                         --input  {input}           \
+                         --output {output}          \
+                           > {log} 2>&1
         '''
 
 # Łączymy wszystkie przefiltrowane wyniki w jedną tabele tsv dla każdego genomu
 # więc otrzymujemy 100 plików wynikowych (dla 100 genomów) każdy z maksymalnie 7 sekwencjami które dopasował blast (głównie 0 lub 7)
 rule merge_flt:
-    params:
-        mask = rules.filter.output[0].replace('{seqid}', '*')
     input:
         expand(rules.filter.output, seqid=seqids, allow_missing=True) # Tutaj tak naprawdę dzieje się grupowanie plików po genomach
     output:
-        'output/merge_flt/merged_{asmid}.tsv'
+        'results/snakemake/merge_flt/merged_{asmid}.tsv'
     log:
-        'log/merge_flt/merge_{asmid}.log'
+        'results/snakemake/log/merge_flt/merge_{asmid}.log'
     shell:
         # Ten skrypt po prostu łączy pliki w jeden z zachowaniem nagłówka z pierwszego pliku i bez powtarzania nagłówków z kolejnych plików
-        '''files=({params.mask})
+        '''files=({input})
            head -1 ${{files[0]}} > {output} 2> {log}
            for file in "${{files[@]}}"; do
                tail -n +2 ${{file}}
@@ -101,36 +107,34 @@ rule merge_flt:
 # Skleja sekwencje genów w jeden ciąg
 rule mlst:
     conda:
-        'envs/powb-python.yml'
+        '../envs/powb-python.yml'
     input:
-        allelesdb = 'input/alleles.fna',
-        mlstdb    = 'input/bigsdb.tsv',
+        allelesdb = config['allelesdb'],
+        mlstdb    = config['mlstdb'],
         alleles   = rules.merge_flt.output
     output:
-        'output/mlst/mlst_{asmid}.tsv'
+        'results/snakemake/mlst/mlst_{asmid}.tsv'
     log:
-        'log/mlst/mlst_{asmid}.log'
+        'results/snakemake/log/mlst/mlst_{asmid}.log'
     shell:
-        '''scripts/mlst.py --asmid     {wildcards.asmid} \
-                           --allelesdb {input.allelesdb} \
-                           --mlstdb    {input.mlstdb}    \
-                           --alleles   {input.alleles}   \
-                           --output    {output}          \
-                             > {log} 2>&1
+        '''bin/mlst.py --asmid     {wildcards.asmid} \
+                       --allelesdb {input.allelesdb} \
+                       --mlstdb    {input.mlstdb}    \
+                       --alleles   {input.alleles}   \
+                       --output    {output}          \
+                         > {log} 2>&1
         '''
 
 # Powatrzamy historie z marge_flt tylko tym razem już finalnie łączymy wszystkie wyniki MLST w jeden plik tsv
 rule merge_mlst:
-    params:
-        mask = rules.mlst.output[0].replace('{asmid}', '*')
     input:
         expand(rules.mlst.output, asmid=asmids)
     output:
-        'output/merge_mlst/merged_mlst.tsv'
+        'results/snakemake/merge_mlst/merged_mlst.tsv'
     log:
-        'log/merge_mlst/merge_mlst.log'
+        'results/snakemake/log/merge_mlst/merge_mlst.log'
     shell:
-        '''files=({params.mask})
+        '''files=({input})
            head -1 ${{files[0]}} > {output} 2> {log}
            for file in "${{files[@]}}"; do
                tail -n +2 ${{file}}
@@ -143,36 +147,36 @@ rule merge_mlst:
 ## Dla każdego szczepu otrzymujemy sekwencje 7 sklejonych genów w jednym pliku fasta
 rule unique:
     conda:
-        'envs/powb-python.yml'
+        '../envs/powb-python.yml'
     input:
         rules.merge_mlst.output
     output:
-        'output/unique/unique_mlst.fna'
+        'results/snakemake/unique/unique_mlst.fna'
     log:
-        'log/unique/unique.log'
+        'results/snakemake/log/unique/unique.log'
     shell:
-        '''scripts/unique.py --input  {input}  \
-                             --output {output} \
-                               > {log} 2>&1
+        '''bin/unique.py --input  {input}  \
+                         --output {output} \
+                           > {log} 2>&1
         '''
 
 # Budowanie drzewa filogenetycznego na podstawie sklejonych sekwencji (odpalanie skryptu)
 rule tree:
     conda:
-        'envs/powb-python.yml'
+        '../envs/powb-python.yml'
     input:
         mlst = rules.merge_mlst.output,
         seqs = rules.unique.output
     output:
-        tree = 'output/tree/tree.nwk',
-        vis  = 'output/tree/tree.png'
+        tree = 'results/snakemake/tree/tree.nwk',
+        vis  = 'results/snakemake/tree/tree.png'
     log:
-        'log/tree/tree.log'
+        'results/snakemake/log/tree/tree.log'
     shell:
-        '''scripts/tree.py --mlst    {input.mlst}  \
-                           --seqs    {input.seqs}  \
-                           --outtree {output.tree} \
-                           --outvis  {output.vis}  \
-                             > {log} 2>&1
+        '''bin/tree.py --mlst    {input.mlst}  \
+                       --seqs    {input.seqs}  \
+                       --outtree {output.tree} \
+                       --outvis  {output.vis}  \
+                         > {log} 2>&1
         '''
 
