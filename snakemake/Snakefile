@@ -17,7 +17,7 @@ configfile: 'snakemake/config.yml'
 # Wildcards dla nazw plików (w tym przypadku id sekwencji do query i id genomu do subject)
 seqids, = glob_wildcards(config['queriesdir'] + '/{seqid}.fna')
 asmids, = glob_wildcards(config['genomesdir'] + '/{asmid}.fna.gz')
-asmids = sorted(asmids)  # stała kolejność genomów w tabeli wynikowej (tak samo jak w Nextflow)
+asmids = sorted(asmids)  # stała kolejność genomów w tabeli wynikowej
 
 # BLAST może pochodzić z conda (domyślnie) albo z obrazu apptainera (--config apptainer=true).
 # W trybie apptainera reguła blastn nie ma env conda, tylko kontener, a reszta reguł zostaje na conda.

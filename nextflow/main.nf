@@ -1,14 +1,13 @@
 nextflow.enable.types = true
 
-// Potok Nextflow: ten sam przebieg co workflow/Snakefile.
+// Potok Nextflow: typowanie MLST genomów gronkowców.
 // Parametry są w nextflow.config (blok params) i można je nadpisać
 // przy uruchomieniu, np.: nextflow run nextflow/main.nf --genomesDir genomes_all --qcovs 95
 //
 // Skrypty z bin/ (nextflow/bin to symlink do wspólnego ../bin) Nextflow sam dodaje do PATH, dlatego wywołujemy je bez ścieżki.
 
-// Jedno zadanie na genom: wszystkie 7 zapytań naraz (w Snakemake: genom × gen),
-// dlatego nie ma tu odpowiednika reguły merge_flt.
-// BLAST z conda (domyślnie) albo z obrazu apptainera (-profile apptainer), tak jak w Snakefile.
+// Jedno zadanie na genom: wszystkie 7 zapytań naraz, więc wynik od razu obejmuje cały genom.
+// BLAST z conda (domyślnie) albo z obrazu apptainera (-profile apptainer).
 process blastn {
     conda     params.apptainer ? null : "${projectDir}/../envs/powb-blast.yml"
     container params.apptainer ? params.blastSif : null
@@ -72,7 +71,7 @@ process merge_mlst {
 
     exec:
         // collect() oddaje pliki w kolejności kończenia zadań, więc sortujemy po nazwie (= po asmid),
-        // żeby tabela, a przez to i drzewo NJ, były zawsze takie same (i takie jak w Snakemake)
+        // żeby tabela, a przez to i drzewo NJ, były zawsze takie same
         def sorted = paths.sort(false) { p -> p.name }
         def merged = task.workDir.resolve('merged_mlst.tsv')
         merged << sorted.first().readLines().first() + '\n'
@@ -131,7 +130,7 @@ workflow {
         }
 
         // Genomy bez trafień BLAST też idą dalej (filter.py obsługuje pusty plik),
-        // więc w tabeli wynikowej dostają ST = -1 tak jak w wersji Snakemake.
+        // więc w tabeli wynikowej dostają ST = -1.
         blout_ch = blastn(col_ch, ev_ch, q_ch, asm_s_ch)
         fout_ch  = filtres(col_ch, cov_ch, blout_ch)
 
